@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sem internet</title>
+<style>
+  :root { --bg:#f7f7f7; --fg:#535353; --line:#535353; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#202124; --fg:#c8c8c8; --line:#c8c8c8; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: "Courier New", monospace;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; user-select: none; -webkit-user-select: none;
+  }
+  h1 { font-size: 1.1rem; font-weight: normal; margin: 0; }
+  #jogo {
+    position: relative; width: min(700px, 94vw); height: 220px;
+    border-bottom: 2px solid var(--line); overflow: hidden; touch-action: manipulation;
+  }
+  #placar { position: absolute; right: 12px; top: 10px; letter-spacing: 2px; }
+  #msg {
+
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    text-align: center; line-height: 1.6; pointer-events: none;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  small { opacity: .7; }
+</style>
+</head>
+<body>
+  <h1>Sem conexão com a internet</h1>
+  <div id="jogo">
+    <canvas id="tela" width="700" height="220"></canvas>
+    <div id="placar">HI 00000 &nbsp; 00000</div>
+    <div id="msg">Pressione ESPAÇO ou toque para começar</div>
+  </div>
+  <small>Espaço / ↑ = pular &nbsp;·&nbsp; ↓ = abaixar</small>
+
+  <script>
+"use strict";
+(() => {
+    function pegar(id) {
+        const el = document.getElementById(id);
+        if (!el)
+            throw new Error(`Elemento #${id} não encontrado`);
+        return el;
+    }
+    const tela = pegar("tela");
+    const placar = pegar("placar");
+    const msg = pegar("msg");
+    const area = pegar("jogo");
+    const contexto = tela.getContext("2d");
+    if (!contexto)
+        throw new Error("Canvas 2D não suportado");
+    const ctx = contexto;
+    const W = tela.width;
+    const H = tela.height;
+    const CHAO = H - 12;
+    const GRAVIDADE = 0.65;
+    const FORCA_PULO = -12.5;
+    const VEL_INICIAL = 6;
+    const VEL_MAXIMA = 14;
+    const cor = () => getComputedStyle(document.body).color;
+    let estado = "parado";
+    let dino;
+    let obstaculos = [];
+    let nuvens = [];
+    let vel = VEL_INICIAL;
+    let pontos = 0;
+    let recorde = 0;
+    let proxObs = 60;
+    let frame = 0;
+    let ultimo = 0;
+    function reiniciar() {
+        dino = { x: 40, y: CHAO, w: 40, h: 44, vy: 0, noChao: true, abaixado: false };
+        obstaculos = [];
+        nuvens = [{ x: 200, y: 40 }, { x: 480, y: 70 }];
+        vel = VEL_INICIAL;
+        pontos = 0;
+        proxObs = 60;
+        frame = 0;
+    }
+    function pular() {
+        if (estado === "parado" || estado === "fim") {
+            if (estado === "fim" && performance.now() - ultimo < 400)
+                return;
+            reiniciar();
+            estado = "jogando";
+            msg.textContent = "";
+            return;
+        }
+        if (dino.noChao) {
+            dino.vy = FORCA_PULO;
+            dino.noChao = false;
+        }
+    }
+    window.addEventListener("keydown", (e) => {
+        if (e.code === "Space" || e.code === "ArrowUp") {
+            e.preventDefault();
+            if (!e.repeat)
+                pular();
+        }
+        if (e.code === "ArrowDown") {
+            e.preventDefault();
+            dino.abaixado = true;
+        }
+    });
+    window.addEventListener("keyup", (e) => {
+        if (e.code === "ArrowDown")
+            dino.abaixado = false;
+    });
+    area.addEventListener("pointerdown", pular);
+    function criarObstaculo() {
+        const ehPassaro = pontos > 300 && Math.random() < 0.3;
+        if (ehPassaro) {
+            const alturas = [CHAO - 20, CHAO - 50, CHAO - 80];
+            obstaculos.push({
+                tipo: "passaro",
+                x: W + 10,
+                w: 38,
+                h: 24,
+                y: alturas[Math.floor(Math.random() * alturas.length)],
+            });
+        }
+        else {
+            const quantidade = 1 + Math.floor(Math.random() * 3);
+            obstaculos.push({
+                tipo: "cacto",
+                x: W + 10,
+                w: 16 * quantidade,
+                h: 34 + Math.random() * 20,
+                y: CHAO,
+                quantidade,
+            });
+        }
+        proxObs = 45 + Math.random() * 60 + (VEL_MAXIMA - vel) * 4;
+    }
+    function hitboxDino() {
+        const h = dino.abaixado && dino.noChao ? 26 : dino.h;
+        return { x: dino.x + 6, y: dino.y - h + 4, w: dino.w - 12, h: h - 8 };
+    }
+    function hitboxObstaculo(o) {
+        return { x: o.x + 3, y: o.y - o.h + 3, w: o.w - 6, h: o.h - 6 };
+    }
+    function colide(a, b) {
+        return (a.x < b.x + b.w &&
+            a.x + a.w > b.x &&
+            a.y < b.y + b.h &&
+            a.y + a.h > b.y);
+    }
+    function atualizar() {
+        frame++;
+        // Na hora do pulo
+        dino.vy += GRAVIDADE;
+        if (dino.abaixado && !dino.noChao)
+            dino.vy += 1.2;
+        dino.y += dino.vy;
+        if (dino.y >= CHAO) {
+            dino.y = CHAO;
+            dino.vy = 0;
+            dino.noChao = true;
+        }
+        // obstáculos
+        proxObs--;
+        if (proxObs <= 0)
+            criarObstaculo();
+        for (const o of obstaculos) {
+            o.x -= vel + (o.tipo === "passaro" ? 1.5 : 0);
+        }
+        obstaculos = obstaculos.filter((o) => o.x + o.w > -10);
+        for (const n of nuvens) {
+            n.x -= vel * 0.2;
+            if (n.x < -50) {
+                n.x = W + 20;
+                n.y = 25 + Math.random() * 60;
+            }
+        }
+        // pontos e velocidade
+        pontos += vel * 0.05;
+        vel = Math.min(VEL_MAXIMA, VEL_INICIAL + pontos / 250);
+        // colisão
+        const d = hitboxDino();
+        if (obstaculos.some((o) => colide(d, hitboxObstaculo(o)))) {
+            estado = "fim";
+            ultimo = performance.now();
+            recorde = Math.max(recorde, Math.floor(pontos));
+            msg.innerHTML =
+                "FIM DE JOGO<br><small>Pressione ESPAÇO ou toque para reiniciar</small>";
+        }
+    }
+    function desenharDino() {
+        ctx.fillStyle = cor();
+        const { x, y } = dino;
+        if (dino.abaixado && dino.noChao) {
+            ctx.fillRect(x, y - 24, 46, 16);
+            ctx.fillRect(x + 30, y - 28, 18, 14);
+            ctx.fillRect(x - 6, y - 22, 8, 6);
+            ctx.clearRect(x + 40, y - 25, 3, 3);
+            const p = Math.floor(frame / 6) % 2;
+            ctx.fillRect(x + 10, y - 8, 6, p ? 8 : 4);
+            ctx.fillRect(x + 28, y - 8, 6, p ? 4 : 8);
+        }
+        else {
+            ctx.fillRect(x + 8, y - 30, 22, 22);
+            ctx.fillRect(x + 20, y - 44, 20, 16);
+            ctx.fillRect(x + 36, y - 36, 6, 6);
+            ctx.fillRect(x, y - 24, 10, 8);
+            ctx.fillRect(x + 28, y - 26, 8, 4);
+            ctx.clearRect(x + 31, y - 40, 3, 3);
+            const p = dino.noChao ? Math.floor(frame / 6) % 2 : 0;
+            ctx.fillRect(x + 12, y - 8, 6, p ? 8 : 4);
+            ctx.fillRect(x + 22, y - 8, 6, p ? 4 : 8);
+        }
+    }
+    function desenharObstaculo(o) {
+        ctx.fillStyle = cor();
+        if (o.tipo === "cacto") {
+            for (let i = 0; i < o.quantidade; i++) {
+                const cx = o.x + i * 16;
+                ctx.fillRect(cx + 5, o.y - o.h, 7, o.h);
+                ctx.fillRect(cx, o.y - o.h * 0.65, 5, 5);
+                ctx.fillRect(cx, o.y - o.h * 0.65 - 8, 4, 10);
+                ctx.fillRect(cx + 12, o.y - o.h * 0.5, 4, 5);
+                ctx.fillRect(cx + 12, o.y - o.h * 0.5 - 8, 4, 10);
+            }
+        }
+        else {
+            const asaCima = Math.floor(frame / 10) % 2 === 1;
+            ctx.fillRect(o.x + 8, o.y - 16, 24, 8);
+            ctx.fillRect(o.x, o.y - 14, 10, 4);
+            ctx.fillRect(o.x + 14, o.y - (asaCima ? 26 : 8), 10, asaCima ? 10 : 8);
+        }
+    }
+    const doisDigitos = (n) => String(Math.floor(n)).padStart(5, "0");
+    function desenhar() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = cor();
+        ctx.globalAlpha = 0.25;
+        for (const n of nuvens) {
+            ctx.fillRect(n.x, n.y, 40, 8);
+            ctx.fillRect(n.x + 8, n.y - 6, 22, 6);
+        }
+        ctx.globalAlpha = 1;
+        for (let i = 0; i < 12; i++) {
+            const gx = ((((i * 70 - frame * vel) % (W + 70)) + W + 70) % (W + 70)) - 20;
+            ctx.fillRect(gx, CHAO + 4, i % 3 ? 4 : 12, 2);
+        }
+        obstaculos.forEach(desenharObstaculo);
+        desenharDino();
+        placar.innerHTML = `HI ${doisDigitos(recorde)} &nbsp; ${doisDigitos(pontos)}`;
+    }
+    function loop() {
+        if (estado === "jogando")
+            atualizar();
+        desenhar();
+        requestAnimationFrame(loop);
+    }
+    reiniciar();
+    loop();
+})();
+
+</script>
+</body>
+</html>
